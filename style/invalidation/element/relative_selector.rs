@@ -45,6 +45,9 @@ pub enum DomMutationOperation {
     Append,
     /// Removal operation, can cause side effect, but presumed already happened. Sibling relationships are destroyed.
     Remove,
+    /// One root of a range inserted or removed together. Its siblings may
+    /// also be changing and cannot stand in for it during invalidation.
+    InsertOrRemoveInBatch,
     /// Invalidating for side effect of a DOM operation, for the previous sibling.
     SideEffectPrevSibling,
     /// Invalidating for side effect of a DOM operation, for the next sibling.
@@ -54,7 +57,7 @@ pub enum DomMutationOperation {
 impl DomMutationOperation {
     fn accept<E: TElement>(&self, d: &Dependency, e: E) -> bool {
         match self {
-            Self::Insert | Self::Append | Self::Remove => {
+            Self::Insert | Self::Append | Self::Remove | Self::InsertOrRemoveInBatch => {
                 !e.relative_selector_search_direction().is_empty()
             },
             // `:has(+ .a + .b)` with `.anchor + .a + .remove + .b` - `.a` would be present
@@ -72,7 +75,7 @@ impl DomMutationOperation {
 
     fn is_side_effect(&self) -> bool {
         match self {
-            Self::Insert | Self::Append | Self::Remove => false,
+            Self::Insert | Self::Append | Self::Remove | Self::InsertOrRemoveInBatch => false,
             Self::SideEffectPrevSibling | Self::SideEffectNextSibling => true,
         }
     }
@@ -94,8 +97,8 @@ impl<'a, E: TElement> OptimizationContext<'a, E> {
         dependency: &Dependency,
         leftmost_collapse_offset: usize,
     ) -> bool {
-        if is_subtree {
-            // Subtree elements don't have unaffected sibling to look at.
+        if is_subtree || matches!(self.operation, DomMutationOperation::InsertOrRemoveInBatch) {
+            // There need not be an unaffected sibling to look at.
             return false;
         }
         debug_assert!(
